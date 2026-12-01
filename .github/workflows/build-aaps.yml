@@ -47,28 +47,38 @@ jobs:
           distribution: 'temurin'
           cache: gradle
 
-      # Uses your own keystore when the KEYSTORE_BASE64 / KEYSTORE_PASSWORD /
-      # KEY_ALIAS / KEY_PASSWORD secrets are set. Otherwise a throwaway key is
-      # generated for this run only (the keystore is NOT uploaded anywhere).
+      # Every build is signed with the same permanent key, so a new APK installs over the old one.
+      # KEYSTORE_SET = base64("<keystore base64>|<store password>|<key alias>|<key password>").
+      # The four separate secrets KEYSTORE_BASE64 / KEYSTORE_PASSWORD / KEY_ALIAS / KEY_PASSWORD work too.
+      # Without a key the build stops: an APK signed with a one-off key could never be updated in place.
       - name: Prepare signing key
         env:
+          KEYSTORE_SET: ${{ secrets.KEYSTORE_SET }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           KS="$RUNNER_TEMP/keystore.jks"
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "Using keystore from repository secrets"
-            echo "$KEYSTORE_BASE64" | base64 -d > "$KS"
-          else
-            echo "::warning::No keystore secrets set - signing with a one-off key. Future builds cannot update this install."
-            KEYSTORE_PASSWORD=$(openssl rand -hex 16); KEY_PASSWORD=$KEYSTORE_PASSWORD; KEY_ALIAS=aaps
-            keytool -genkeypair -keystore "$KS" -storepass "$KEYSTORE_PASSWORD" -keypass "$KEY_PASSWORD" \
-              -alias "$KEY_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=AAPS"
+          if [ -n "$KEYSTORE_SET" ]; then
+            DECODED=$(echo "$KEYSTORE_SET" | tr -d ' \r\n' | base64 -d)
+            KEYSTORE_BASE64=$(echo "$DECODED" | cut -d'|' -f1)
+            KEYSTORE_PASSWORD=$(echo "$DECODED" | cut -d'|' -f2)
+            KEY_ALIAS=$(echo "$DECODED" | cut -d'|' -f3)
+            KEY_PASSWORD=$(echo "$DECODED" | cut -d'|' -f4)
           fi
           echo "::add-mask::$KEYSTORE_PASSWORD"
           echo "::add-mask::$KEY_PASSWORD"
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Signing key missing. Add the KEYSTORE_SET repository secret (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$KS"
+          if ! keytool -list -keystore "$KS" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error::The keystore, its password or the alias in the secret is wrong."
+            exit 1
+          fi
+          echo "Signing with the permanent key, SHA-256: $(keytool -list -keystore "$KS" -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" 2>/dev/null | sed -n 's/.*(SHA-256): //p')"
           {
             echo "KS_FILE=$KS"
             echo "KS_PASS=$KEYSTORE_PASSWORD"
