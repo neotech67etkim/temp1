@@ -1,0 +1,50 @@
+diff --git a/core/interfaces/src/commonMain/kotlin/app/aaps/core/interfaces/bolus/RemoteCaller.kt b/core/interfaces/src/commonMain/kotlin/app/aaps/core/interfaces/bolus/RemoteCaller.kt
+index 81ada96..5013351 100644
+--- a/core/interfaces/src/commonMain/kotlin/app/aaps/core/interfaces/bolus/RemoteCaller.kt
++++ b/core/interfaces/src/commonMain/kotlin/app/aaps/core/interfaces/bolus/RemoteCaller.kt
+@@ -9,7 +9,14 @@ import app.aaps.core.keys.interfaces.ClientRole
+  * A prepared action is kept for its caller only: a commit from anyone else finds nothing. The caller's role is
+  * checked again at commit, so a role that was lowered in between is honoured.
+  */
+-data class RemoteCaller(val clientId: String, val role: ClientRole)
++data class RemoteCaller(val clientId: String, val role: ClientRole) {
++
++    /**
++     * The client's name as the master's Authorized clients screen shows it, put in the note of what it delivers so
++     * the record says who asked. Not part of equals: it labels the caller, it does not identify it.
++     */
++    var name: String = ""
++}
+ 
+ /**
+  * The lowest client role that may run this action: insulin and carbs ([BatchAction.Bolus], eCarbs and a
+diff --git a/implementation/src/commonMain/kotlin/app/aaps/implementation/bolus/MasterActionExecutorImpl.kt b/implementation/src/commonMain/kotlin/app/aaps/implementation/bolus/MasterActionExecutorImpl.kt
+index d97f08c..1c94165 100644
+--- a/implementation/src/commonMain/kotlin/app/aaps/implementation/bolus/MasterActionExecutorImpl.kt
++++ b/implementation/src/commonMain/kotlin/app/aaps/implementation/bolus/MasterActionExecutorImpl.kt
+@@ -663,7 +663,11 @@ class MasterActionExecutorImpl(
+             smbPause.handOver(pause)
+         }
+ 
+-        val notes = p.notes
++        // A client's dose carries its name in the note ("[name] note"), so the treatment, the user entry and Nightscout
++        // show who asked for it. The master's own and the watch's doses have no caller and keep their note as it is.
++        val notes = caller?.name?.takeIf { it.isNotBlank() }?.let { name ->
++            listOfNotNull("[$name]", p.notes?.takeIf { it.isNotBlank() }).joinToString(" ")
++        } ?: p.notes
+ 
+         // Fixed-amount bolus/carbs (Insulin / Treatment / Carbs dialogs): deliver the parked amounts as-is through
+         // the shared core — no wizard recompute, no super-bolus/eCarbs/advisor (all wizard-only).
+diff --git a/plugins/sync/src/commonMain/kotlin/app/aaps/plugins/sync/nsclientV3/clientcontrol/ClientControlReceiver.kt b/plugins/sync/src/commonMain/kotlin/app/aaps/plugins/sync/nsclientV3/clientcontrol/ClientControlReceiver.kt
+index eea0642..6226535 100644
+--- a/plugins/sync/src/commonMain/kotlin/app/aaps/plugins/sync/nsclientV3/clientcontrol/ClientControlReceiver.kt
++++ b/plugins/sync/src/commonMain/kotlin/app/aaps/plugins/sync/nsclientV3/clientcontrol/ClientControlReceiver.kt
+@@ -467,7 +467,7 @@ class ClientControlReceiver(
+     }
+ 
+     /** This client as a [RemoteCaller]: what it prepares is kept for it only, and its role is checked again at commit. */
+-    private val AuthorizedClient.caller: RemoteCaller get() = RemoteCaller(clientId, clientRole)
++    private val AuthorizedClient.caller: RemoteCaller get() = RemoteCaller(clientId, clientRole).also { it.name = name }
+ 
+     private suspend fun onVerifiedHello(entry: AuthorizedClient, envelope: SignedEnvelope, now: Long) {
+         when (entry.state) {

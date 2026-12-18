@@ -40,6 +40,24 @@ jobs:
           repository: nightscout/AndroidAPS
           ref: ${{ env.AAPS_REF }}
 
+      - name: Checkout local patches
+        uses: actions/checkout@v5
+        with:
+          path: .local
+          sparse-checkout: patches
+
+      # Every patch in patches/ must apply, or the build stops: an APK without one would silently lose its change.
+      - name: Apply local patches
+        run: |
+          shopt -s nullglob
+          for p in .local/patches/*.patch; do
+            echo "Applying $(basename "$p")"
+            git apply --check "$p" || { echo "::error::$(basename "$p") does not apply to AndroidAPS ${AAPS_REF}"; exit 1; }
+            git apply "$p"
+          done
+          rm -rf .local
+          git status --short
+
       - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
