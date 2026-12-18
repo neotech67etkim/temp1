@@ -56,7 +56,13 @@ jobs:
             git apply "$p"
           done
           rm -rf .local
-          git status --short
+          # The AAPS build refuses a working tree with uncommitted changes, so the patches become a local commit.
+          # Its hash is the one the app shows in its version, which marks the build as patched.
+          if [ -n "$(git status --porcelain)" ]; then
+            git add -A
+            git -c user.name="local-patches" -c user.email="local-patches@users.noreply.github.com" commit -q -m "Local patches"
+          fi
+          git log --oneline -2
 
       - name: Set up JDK 21
         uses: actions/setup-java@v5
